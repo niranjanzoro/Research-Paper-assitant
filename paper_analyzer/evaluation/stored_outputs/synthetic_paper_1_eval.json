@@ -1,0 +1,108 @@
+{
+  "schema_version": "1.0.0",
+  "title": "SparseAttn: Efficient Long-Context Retrieval",
+  "one_sentence_summary": "SparseAttn improves long-context retrieval.",
+  "eli5_summary": "Makes reading long documents faster.",
+  "problem_statement": "Standard attention is quadratic.",
+  "contributions": [
+    {
+      "claim": "Proposes SparseAttn",
+      "evidence": [
+        {
+          "paper_id": "48dbc4409bce",
+          "chunk_id": "48dbc4409bce:1_introduction:0",
+          "page": 1,
+          "quote": "We propose SparseAttn for long-context retrieval.",
+          "verification_status": "exact_verified",
+          "ambiguity": "generic",
+          "ambiguity_locations": [
+            {
+              "page": 1,
+              "offset": 16
+            }
+          ],
+          "rejection_reason": null,
+          "found_pages": [],
+          "fuzzy_score": null,
+          "matched_span": null,
+          "page_outside_chunk": false,
+          "llm_supplied_status_stripped": false,
+          "claim_id": null
+        }
+      ],
+      "kind": "supported",
+      "claim_id": null
+    }
+  ],
+  "methodology": {
+    "approach": {
+      "text": "SparseAttn",
+      "evidence": [
+        {
+          "paper_id": "48dbc4409bce",
+          "chunk_id": "48dbc4409bce:1_introduction:0",
+          "page": 1,
+          "quote": "We propose SparseAttn for long-context retrieval.",
+          "verification_status": "exact_verified",
+          "ambiguity": "generic",
+          "ambiguity_locations": [
+            {
+              "page": 1,
+              "offset": 16
+            }
+          ],
+          "rejection_reason": null,
+          "found_pages": [],
+          "fuzzy_score": null,
+          "matched_span": null,
+          "page_outside_chunk": false,
+          "llm_supplied_status_stripped": false,
+          "claim_id": null
+        }
+      ],
+      "kind": "supported",
+      "claim_id": null
+    },
+    "datasets": [],
+    "baselines": []
+  },
+  "results": [
+    {
+      "finding": "SparseAttn achieves 84.5% F1 score",
+      "evidence": [
+        {
+          "paper_id": "48dbc4409bce",
+          "chunk_id": "48dbc4409bce:1_introduction:0",
+          "page": 2,
+          "quote": "On LongBench, SparseAttn achieves 84.5% F1 score under 4k context.",
+          "verification_status": "exact_verified",
+          "ambiguity": "none",
+          "ambiguity_locations": [
+            {
+              "page": 2,
+              "offset": 11
+            }
+          ],
+          "rejection_reason": null,
+          "found_pages": [],
+          "fuzzy_score": null,
+          "matched_span": null,
+          "page_outside_chunk": false,
+          "llm_supplied_status_stripped": false,
+          "claim_id": null
+        }
+      ],
+      "kind": "supported",
+      "claim_id": null
+    }
+  ],
+  "author_stated_limitations": [],
+  "critical_assessment": {
+    "strengths": [],
+    "weaknesses": [],
+    "unanswered_questions": [],
+    "reproducibility_concerns": [],
+    "kind": "assessment"
+  },
+  "suggested_followups": []
+}

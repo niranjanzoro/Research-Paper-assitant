@@ -1,0 +1,12 @@
+{
+  "expected_metadata": {
+    "title": "SparseAttn: Efficient Long-Context Retrieval",
+    "authors": "Jane Doe",
+    "arxiv_id": "2501.11111"
+  },
+  "expected_findings": [
+    "SparseAttn achieves 84.5% F1 score"
+  ],
+  "expected_page": 2,
+  "expected_quote": "On LongBench, SparseAttn achieves 84.5% F1 score under 4k context."
+}

@@ -1,0 +1,28 @@
+# Secrets and environment
+.env
+.env.local
+*.key
+*.pem
+
+# Application runtime data (uploads, cache, reports, tmp, SQLite DB)
+data/
+uploads/
+cache/
+reports/
+tmp/
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+dist/
+build/
+*.egg-info/

@@ -1,0 +1,13 @@
+{
+  "_comment": "Thresholds calibrated on the small synthetic evaluation dataset; not generalizable across all academic domains.",
+  "min": {
+    "evidence_page_accuracy": 0.90,
+    "quote_verification_accuracy": 0.90,
+    "evidence_field_coverage": 0.85,
+    "schema_validation_success_rate": 0.95
+  },
+  "max": {
+    "unsupported_claim_frequency": 0.15
+  },
+  "regression_tolerance": 0.05
+}
