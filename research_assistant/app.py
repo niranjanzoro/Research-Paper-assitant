@@ -1,0 +1,221 @@
+"""Streamlit entrypoint for Research Paper Assistant."""
+
+from __future__ import annotations
+
+import streamlit as st
+
+from config import load_config
+from errors import AppError
+from features import (
+    DEFAULT_COLUMNS,
+    run_comparison,
+    stream_rag_answer,
+    stream_structured_summary,
+    verify_cited_pages,
+)
+from ingestion import extract_pdf_bytes
+from llm import GroqClient
+from retrieval import HybridRetriever
+from ui import (
+    inject_glass_theme,
+    render_comparison_table,
+    render_error,
+    render_extracted_paper_view,
+    render_hero_header,
+    render_sidebar,
+    render_supporting_passages,
+)
+
+
+def main() -> None:
+    st.set_page_config(page_title="Research Paper Assistant", layout="wide")
+    inject_glass_theme()
+
+    config = load_config()
+    config.ensure_directories()
+
+    if "papers" not in st.session_state:
+        st.session_state["papers"] = {}
+    if "summaries" not in st.session_state:
+        st.session_state["summaries"] = {}
+    if "qa_history" not in st.session_state:
+        st.session_state["qa_history"] = []
+    if "retriever" not in st.session_state:
+        st.session_state["retriever"] = HybridRetriever(
+            chroma_dir=config.chroma_dir,
+            embedding_model_name=config.embedding_model_name,
+        )
+
+    papers = st.session_state["papers"]
+    retriever: HybridRetriever = st.session_state["retriever"]
+    llm = GroqClient(config)
+
+    def _on_remove(pid: str) -> None:
+        retriever.remove_paper(pid)
+        st.session_state["summaries"].pop(pid, None)
+
+    render_sidebar(
+        papers=papers,
+        has_api_key=config.has_api_key,
+        main_model=config.main_model,
+        fast_model=config.fast_model,
+        on_remove_paper=_on_remove,
+    )
+
+    render_hero_header()
+
+    uploaded_files = st.file_uploader(
+        "Upload one or more PDF papers",
+        type=["pdf"],
+        accept_multiple_files=True,
+    )
+
+    if uploaded_files and st.button("Extract & Index PDFs", type="primary"):
+        for uf in uploaded_files:
+            try:
+                raw_bytes = uf.getvalue()
+                paper = extract_pdf_bytes(
+                    raw_bytes=raw_bytes,
+                    filename=uf.name,
+                    uploads_dir=config.uploads_dir,
+                    max_size_mb=config.max_pdf_size_mb,
+                    max_pages=config.max_pdf_pages,
+                    margin_ratio=config.header_footer_margin_ratio,
+                    repeat_threshold=config.header_footer_repeat_threshold,
+                    chunk_token_target=config.chunk_token_target,
+                    chunk_overlap_ratio=config.chunk_overlap_ratio,
+                    embedding_model_name=config.embedding_model_name,
+                )
+                papers[paper.paper_id] = paper
+                n_indexed = retriever.index_paper(paper)
+                st.success(
+                    f"Extracted & indexed `{paper.filename}` "
+                    f"({paper.num_pages} pages, {n_indexed} chunks)."
+                )
+            except AppError as err:
+                render_error(err)
+
+    if not papers:
+        st.info("Upload one or more PDF files above and click **Extract & Index PDFs** to begin.")
+        return
+
+    paper_list = list(papers.values())
+    selected_id = st.selectbox(
+        "Active Paper",
+        options=[p.paper_id for p in paper_list],
+        format_func=lambda pid: f"{papers[pid].filename} ({papers[pid].num_pages} pages)",
+    )
+    active_paper = papers[selected_id]
+
+    tab_summary, tab_qa, tab_compare, tab_text = st.tabs([
+        "Structured Summary",
+        "Ask the Paper (Q&A)",
+        "Compare Papers (2–5)",
+        "Extracted Text",
+    ])
+
+    with tab_summary:
+        col_a, col_b = st.columns([3, 1])
+        with col_a:
+            gen_clicked = st.button("Generate Structured Summary", type="primary", key=f"sum_{selected_id}")
+        with col_b:
+            bypass_cache = st.checkbox("Regenerate (ignore cache)", value=False, key=f"nocache_{selected_id}")
+
+        if gen_clicked:
+            prog = st.progress(0.0, text="Preparing summary...")
+            try:
+                stream_it, cached_res = stream_structured_summary(
+                    paper=active_paper,
+                    llm=llm,
+                    config=config,
+                    use_cache=not bypass_cache,
+                    progress_cb=lambda i, total: prog.progress(
+                        i / max(1, total), text=f"Summarizing section {i}/{total}..."
+                    ),
+                )
+                prog.empty()
+                if cached_res is not None:
+                    st.info("Loaded from SHA-256 file cache.")
+                    st.session_state["summaries"][selected_id] = cached_res.summary_markdown
+                    st.markdown(cached_res.summary_markdown)
+                else:
+                    full_md = st.write_stream(stream_it)
+                    st.session_state["summaries"][selected_id] = full_md
+            except AppError as err:
+                prog.empty()
+                render_error(err)
+        elif selected_id in st.session_state["summaries"]:
+            st.markdown(st.session_state["summaries"][selected_id])
+        else:
+            st.info("Click **Generate Structured Summary** to summarize Problem, Method, Data, Results, and Limitations with page citations.")
+
+    with tab_qa:
+        scope = st.radio(
+            "Search Scope",
+            ["Active Paper Only", "All Uploaded Papers"],
+            horizontal=True,
+        )
+        question = st.text_input("Ask a question about the uploaded paper(s)", key="qa_input")
+        if st.button("Ask", type="primary", key="qa_ask_btn") and question.strip():
+            target_pid = selected_id if scope == "Active Paper Only" else None
+            try:
+                stream_it, passages = stream_rag_answer(
+                    question=question.strip(),
+                    retriever=retriever,
+                    llm=llm,
+                    config=config,
+                    history=st.session_state["qa_history"],
+                    paper_id=target_pid,
+                )
+                answer_text = st.write_stream(stream_it)
+                check = verify_cited_pages(answer_text, passages)
+                render_supporting_passages(passages, check)
+                st.session_state["qa_history"].append({"role": "user", "content": question.strip()})
+                st.session_state["qa_history"].append({"role": "assistant", "content": answer_text})
+            except AppError as err:
+                render_error(err)
+
+    with tab_compare:
+        if len(paper_list) < 2:
+            st.info("Upload at least 2 papers to build a side-by-side evidence table.")
+        else:
+            compare_ids = st.multiselect(
+                "Select 2 to 5 papers to compare",
+                options=[p.paper_id for p in paper_list],
+                default=[p.paper_id for p in paper_list[:2]],
+                format_func=lambda pid: papers[pid].filename,
+                max_selections=config.max_papers_per_compare,
+            )
+            custom_cols_raw = st.text_input(
+                "Custom columns (comma-separated, appended to defaults)",
+                placeholder="e.g. Training Cost, Hyperparameters",
+            )
+            extra_cols = [c.strip() for c in custom_cols_raw.split(",") if c.strip()]
+            all_cols = list(dict.fromkeys(DEFAULT_COLUMNS + extra_cols))
+            st.caption(f"Columns: {', '.join(all_cols)}")
+
+            bypass_cmp_cache = st.checkbox("Regenerate comparison (ignore cache)", value=False)
+            if st.button("Build Evidence Table", type="primary") and len(compare_ids) >= 2:
+                try:
+                    selected_papers = [papers[pid] for pid in compare_ids]
+                    comp = run_comparison(
+                        papers=selected_papers,
+                        columns=all_cols,
+                        retriever=retriever,
+                        llm=llm,
+                        config=config,
+                        use_cache=not bypass_cmp_cache,
+                    )
+                    st.session_state["comparison_result"] = comp
+                except AppError as err:
+                    render_error(err)
+
+            if "comparison_result" in st.session_state:
+                render_comparison_table(st.session_state["comparison_result"])
+
+    with tab_text:
+        render_extracted_paper_view(active_paper)
+
+
+if __name__ == "__main__":
+    main()
