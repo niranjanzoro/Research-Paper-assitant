@@ -77,6 +77,7 @@ def main() -> None:
     )
 
     if uploaded_files and st.button("Extract & Index PDFs", type="primary"):
+        notices: list[str] = []
         for uf in uploaded_files:
             try:
                 raw_bytes = uf.getvalue()
@@ -94,12 +95,18 @@ def main() -> None:
                 )
                 papers[paper.paper_id] = paper
                 n_indexed = retriever.index_paper(paper)
-                st.success(
+                notices.append(
                     f"Extracted & indexed `{paper.filename}` "
                     f"({paper.num_pages} pages, {n_indexed} chunks)."
                 )
             except AppError as err:
                 render_error(err)
+        if notices:
+            st.session_state["upload_notices"] = notices
+            st.rerun()
+
+    for msg in st.session_state.pop("upload_notices", []):
+        st.success(msg)
 
     if not papers:
         st.info("Upload one or more PDF files above and click **Extract & Index PDFs** to begin.")
@@ -131,6 +138,7 @@ def main() -> None:
             bypass_cache = st.checkbox("Regenerate (ignore cache)", value=False, key=f"nocache_{selected_id}")
 
         if gen_clicked:
+            from features.summarizer import normalize_markdown_headings
             prog = st.progress(0.0, text="Preparing summary...")
             try:
                 stream_it, cached_res = stream_structured_summary(
@@ -139,17 +147,22 @@ def main() -> None:
                     config=config,
                     use_cache=not bypass_cache,
                     progress_cb=lambda i, total: prog.progress(
-                        i / max(1, total), text=f"Summarizing section {i}/{total}..."
+                        min(0.9, i / max(1, total) * 0.9),
+                        text=f"Summarizing section batch {i}/{total}...",
                     ),
                 )
-                prog.empty()
                 if cached_res is not None:
+                    prog.empty()
                     st.info("Loaded from SHA-256 file cache.")
-                    st.session_state["summaries"][selected_id] = cached_res.summary_markdown
-                    st.markdown(cached_res.summary_markdown)
+                    clean_md = normalize_markdown_headings(cached_res.summary_markdown)
+                    st.session_state["summaries"][selected_id] = clean_md
+                    st.markdown(clean_md)
                 else:
-                    full_md = st.write_stream(stream_it)
+                    prog.progress(0.95, text="Combining section notes into final structured summary...")
+                    full_md = normalize_markdown_headings(st.write_stream(stream_it))
+                    prog.empty()
                     st.session_state["summaries"][selected_id] = full_md
+                    st.rerun()
             except AppError as err:
                 prog.empty()
                 render_error(err)
@@ -258,6 +271,11 @@ def main() -> None:
                         st.markdown(rev_md)
                     else:
                         rev_md = st.write_stream(s_it)
+                        if llm.last_finish_reason == "length":
+                            st.warning(
+                                "The literature review output was cut off by the model's output token limit "
+                                "(finish_reason='length'). Try regenerating or comparing fewer papers."
+                            )
                         chk_lit = verify_cited_pages(rev_md, rev_passages, papers=sel_papers)
                         if chk_lit.status != "verified":
                             st.warning(
@@ -288,21 +306,25 @@ def main() -> None:
             if st.button("Suggest Query from Active Paper"):
                 try:
                     st.session_state["arxiv_query_input"] = suggest_arxiv_query(active_paper, llm, config)
+                    st.rerun()
                 except AppError as err:
                     render_error(err)
         with col_q1:
             arxiv_q = st.text_input("arXiv keywords (supports \"quoted phrases\")", key="arxiv_query_input")
 
-        if st.button("Search arXiv", type="primary") and arxiv_q.strip():
-            try:
-                st.session_state["arxiv_results"] = search_arxiv(
-                    query=arxiv_q.strip(),
-                    max_results=10,
-                    sort_by=arxiv_sort,
-                    cache_dir=config.cache_dir,
-                )
-            except AppError as err:
-                render_error(err)
+        if st.button("Search arXiv", type="primary"):
+            if not arxiv_q.strip():
+                st.warning("Please enter search keywords before searching arXiv.")
+            else:
+                try:
+                    st.session_state["arxiv_results"] = search_arxiv(
+                        query=arxiv_q.strip(),
+                        max_results=10,
+                        sort_by=arxiv_sort,
+                        cache_dir=config.cache_dir,
+                    )
+                except AppError as err:
+                    render_error(err)
 
         if "arxiv_results" in st.session_state:
             res_ax = st.session_state["arxiv_results"]

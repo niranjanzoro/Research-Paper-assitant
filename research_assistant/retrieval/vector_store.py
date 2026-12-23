@@ -14,6 +14,16 @@ from ingestion.models import ChunkRecord, PaperRecord
 from retrieval.embeddings import embed_texts
 
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
+_QUANT_QUERY_RE = re.compile(
+    r"\b(accuracy|top-?1|top-?5|score|scores|bleu|f1|perplexity|rate|percentage|"
+    r"%|benchmark|results?|table|size|sizes|parameters?|params|latency|flops|epochs?)\b",
+    re.IGNORECASE,
+)
+_NUMERIC_DATA_RE = re.compile(r"(?:\b\d+(?:\.\d+)?\s*(?:±|%)|\|[^|\n]+\|)")
+_QUERY_STOPWORDS = {
+    "what", "which", "where", "when", "how", "are", "was", "were", "the",
+    "and", "for", "with", "from", "that", "this", "reported", "paper",
+}
 
 
 def _tokenize(text: str) -> list[str]:
@@ -134,7 +144,7 @@ class HybridRetriever:
         if not candidates:
             return []
 
-        n_fetch = min(len(candidates), max(top_k * 2, 8))
+        n_fetch = min(len(candidates), max(top_k * 5, 40))
         where_filter = {"paper_id": paper_id} if paper_id is not None else None
         q_vec = self._embed_fn([query])[0]
         res = self._collection.query(
@@ -152,6 +162,8 @@ class HybridRetriever:
         }
 
         bm25_ranks = self._bm25_ranks(query, candidates)
+        is_quant_query = bool(_QUANT_QUERY_RE.search(query))
+        salient_q_tokens = {t for t in _tokenize(query) if t not in _QUERY_STOPWORDS and len(t) >= 2}
 
         # Combine via Reciprocal Rank Fusion (k=60)
         k_rrf = 60.0
@@ -160,6 +172,7 @@ class HybridRetriever:
         for cid in all_ids:
             if cid not in self._chunks:
                 continue
+            ch = self._chunks[cid]
             score = 0.0
             if cid in dense_ranks:
                 score += 1.0 / (k_rrf + dense_ranks[cid])
@@ -167,6 +180,11 @@ class HybridRetriever:
                 score += 1.0 / (k_rrf + bm25_ranks[cid])
             # Small tie-breaker from cosine similarity
             score += 0.001 * dense_sim.get(cid, 0.0)
+            # General boost for results/table chunks with multiple numeric metrics when query asks for results
+            if is_quant_query and len(_NUMERIC_DATA_RE.findall(ch.text)) >= 3:
+                chunk_tokens = set(_tokenize(ch.text))
+                if salient_q_tokens & chunk_tokens:
+                    score += 0.018
             fused.append((cid, score))
 
         fused.sort(key=lambda pair: pair[1], reverse=True)

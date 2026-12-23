@@ -52,7 +52,7 @@ class AppConfig:
 
     # Retrieval settings
     embedding_model_name: str = "BAAI/bge-small-en-v1.5"
-    retrieval_top_k: int = 5
+    retrieval_top_k: int = 8
 
     # Storage paths
     data_dir: Path = Path("data")

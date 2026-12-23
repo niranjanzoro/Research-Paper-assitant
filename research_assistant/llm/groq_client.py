@@ -98,6 +98,7 @@ class GroqClient:
         self._client_factory = client_factory or self._default_client_factory
         self._sleep = sleep_fn
         self.last_rate_limit: dict[str, Any] = {}
+        self.last_finish_reason: Optional[str] = None
 
     def _capture_headers(self, headers: Any) -> None:
         if not headers:
@@ -250,6 +251,7 @@ class GroqClient:
         """Stream text deltas from Groq chat completions with exponential backoff on init."""
         self._ensure_configured()
         self._validate_token_budget(system_prompt, user_prompt)
+        self.last_finish_reason = None
         client = self._client_factory(self.config)
         chosen_model = model or self.config.main_model
         chosen_temp = self.config.temperature_factual if temperature is None else temperature
@@ -269,6 +271,10 @@ class GroqClient:
 
         completion = self._call_with_backoff(_open_stream)
         for chunk in completion:
-            delta = chunk.choices[0].delta.content if chunk.choices else None
-            if delta:
-                yield delta
+            if chunk.choices:
+                fr = getattr(chunk.choices[0], "finish_reason", None)
+                if fr:
+                    self.last_finish_reason = fr
+                delta = chunk.choices[0].delta.content
+                if delta:
+                    yield delta

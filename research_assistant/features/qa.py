@@ -208,21 +208,33 @@ def stream_rag_answer(
     if not passages:
         return iter(["Not found in the uploaded papers."]), []
 
-    payload = [
-        {
-            "filename": p.filename,
-            "page": p.page,
-            "section": p.section_name,
-            "text": p.text,
-        }
-        for p in passages
+    payload = []
+    used_tokens = 0
+    for p in passages:
+        # Use conservative chars/3 estimate for dense numeric/symbolic text
+        est = max(1, len(p.text) // 3)
+        if payload and used_tokens + est > 2400:
+            break
+        payload.append(
+            {
+                "filename": p.filename,
+                "page": p.page,
+                "section": p.section_name,
+                "text": p.text,
+            }
+        )
+        used_tokens += est
+    trimmed_history = [
+        {"role": m["role"], "content": m["content"][:500]}
+        for m in (history or [])[-4:]
     ]
-    sys_p, usr_p = build_qa_prompts(question, payload, history=history)
+    sys_p, usr_p = build_qa_prompts(question, payload, history=trimmed_history)
 
     stream_iter = llm.stream(
         system_prompt=sys_p,
         user_prompt=usr_p,
         model=config.main_model,
         temperature=config.temperature_factual,
+        max_tokens=1500,
     )
     return stream_iter, passages

@@ -332,6 +332,10 @@ def suggest_arxiv_query(paper: PaperRecord, llm: GroqClient, config: AppConfig) 
         user_prompt=usr_p,
         model=config.fast_model,
         temperature=config.temperature_factual,
-        max_tokens=40,
+        max_tokens=400,
     )
-    return " ".join(raw.strip().strip('"').strip("'").split())
+    cleaned = " ".join(raw.strip().strip('"').strip("'").split())
+    if not cleaned:
+        fallback = (paper.title or paper.filename.rsplit(".", 1)[0]).replace("_", " ").strip()
+        cleaned = " ".join(fallback.split()[:6])
+    return cleaned

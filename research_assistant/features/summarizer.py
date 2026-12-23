@@ -164,7 +164,7 @@ def _collect_section_notes(
     config: AppConfig,
     sleep_fn: Callable[[float], None] = time.sleep,
     progress_cb: Optional[Callable[[int, int], None]] = None,
-    batch_token_target: int = 2500,
+    batch_token_target: int = 2200,
 ) -> list[str]:
     """Summarize paper in section-level batches using fast_model paced by Groq rate-limit headers."""
     chunks = list(paper.chunks.values())
@@ -199,6 +199,7 @@ def _collect_section_notes(
             user_prompt=usr_p,
             model=config.fast_model,
             temperature=config.temperature_factual,
+            max_tokens=1200,
         )
         notes.append(
             f"### {batch['section_label']} ([{paper.filename}, pp. {batch['page_start']}-{batch['page_end']}])\n{note}"
@@ -209,6 +210,19 @@ def _collect_section_notes(
             if pace > 0:
                 sleep_fn(pace)
     return notes
+
+
+def normalize_markdown_headings(md: str) -> str:
+    """Ensure Markdown headings render properly instead of appearing as literal '##' text."""
+    if not md:
+        return md
+    # Unescape accidental '\#' and unwrap bolded headings like '**## Problem**'
+    text = re.sub(r"\\(#{1,6})", r"\1", md)
+    text = re.sub(r"\*\*\s*(#{1,6}\s+[^*\n]+?)\s*\*\*", r"\1", text)
+    text = re.sub(r"([^\n])\s+(#{2,6}\s+)", r"\1\n\n\2", text)
+    text = re.sub(r"^[ \t]+(#{1,6}\s+)", r"\1", text, flags=re.MULTILINE)
+    text = re.sub(r"<br\s*/?>", "; ", text, flags=re.IGNORECASE)
+    return text.strip()
 
 
 def stream_structured_summary(
@@ -247,6 +261,7 @@ def stream_structured_summary(
             user_prompt=usr_p,
             model=config.main_model,
             temperature=config.temperature_factual,
+            max_tokens=2400,
         ):
             parts.append(delta)
             yield delta

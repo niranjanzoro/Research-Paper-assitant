@@ -306,3 +306,20 @@ def test_comparison_retrieves_from_each_paper_separately(tmp_path: Path) -> None
     )
     filenames = {p.filename for p in passages}
     assert filenames == {"alpha.pdf", "beta.pdf"}
+
+
+def test_quantitative_results_table_boost(tmp_path: Path) -> None:
+    retriever = HybridRetriever(
+        chroma_dir=tmp_path / "chroma",
+        embed_fn=_fake_embed,
+        collection_name="test_quant_boost",
+    )
+    paper = _sample_paper("p_quant", "bench.pdf", "q" * 64)
+    paper.chunks = {
+        "c1": ChunkRecord("p_quant", "c1", "bench.pdf", "Intro", 1, 1, "Background on benchmark evaluation and accuracy."),
+        "c2": ChunkRecord("p_quant", "c2", "bench.pdf", "Results", 2, 2, "Benchmark results: 88.55 ± 0.04, 87.76 ± 0.03, 94.55 ± 0.04."),
+    }
+    retriever.index_paper(paper)
+    res = retriever.search("What benchmark accuracy is reported?", top_k=1)
+    assert len(res) == 1
+    assert res[0].chunk_id == "c2"

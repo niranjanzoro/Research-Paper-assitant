@@ -132,3 +132,31 @@ def test_groq_client_parses_rate_limit_headers(tmp_path: Path) -> None:
     # Capped by cfg.llm_backoff_max_delay (1.0s in _make_config)
     assert llm.recommended_pace_delay(min_tokens_needed=2000) == 1.0
     assert llm.last_rate_limit["x-ratelimit-reset-requests"] == 3.5
+
+
+def test_groq_client_tracks_finish_reason_on_stream(tmp_path: Path) -> None:
+    cfg = _make_config(tmp_path)
+
+    class _Completions:
+        def create(self, **kwargs):
+            return [
+                SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content="Hello "), finish_reason=None)]),
+                SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content="world"), finish_reason="length")]),
+            ]
+
+    fake_client = SimpleNamespace(chat=SimpleNamespace(completions=_Completions()))
+    llm = GroqClient(cfg, client_factory=lambda _: fake_client)
+    out = "".join(llm.stream("sys", "usr"))
+    assert out == "Hello world"
+    assert llm.last_finish_reason == "length"
+
+
+def test_normalize_markdown_headings_fixes_literal_hashes() -> None:
+    from features.summarizer import normalize_markdown_headings
+
+    raw = r"Intro text. ## Problem Statement\nSome text. \#\# Method\n  ## Results"
+    fixed = normalize_markdown_headings(raw)
+    assert "## Problem Statement" in fixed
+    assert "\n\n## Problem Statement" in fixed
+    assert r"\#" not in fixed
+    assert "\n## Results" in fixed

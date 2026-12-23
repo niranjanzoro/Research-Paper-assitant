@@ -200,9 +200,9 @@ def stream_lit_review(
     if progress_cb:
         progress_cb("Gathering supporting passages...", 0.55)
 
-    evidence_str = _format_evidence_table(comparison, max_tokens=2200)
+    evidence_str = _format_evidence_table(comparison, max_tokens=1800)
     extra_payload, all_passages = _collect_passages_for_review(
-        papers, comparison, retriever, max_tokens=1800
+        papers, comparison, retriever, max_tokens=1200
     )
 
     sys_p, usr_p = build_lit_review_prompts(
@@ -221,11 +221,14 @@ def stream_lit_review(
             user_prompt=usr_p,
             model=config.main_model,
             temperature=config.temperature_factual,
-            max_tokens=2200,
+            max_tokens=3400,
         ):
             parts.append(delta)
             yield delta
         raw_md = "".join(parts).strip()
+        if llm.last_finish_reason == "length":
+            # Do not cache a truncated review
+            return
         full_md = enforce_conflict_coverage(raw_md, comparison)
         if full_md != raw_md and "### Reported Conflicts from Evidence Table" in full_md:
             # Yield only the newly inserted conflict block without duplicating later sections

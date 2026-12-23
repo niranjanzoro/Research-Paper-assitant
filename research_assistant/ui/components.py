@@ -296,7 +296,32 @@ def render_comparison_table(comp: ComparisonResult) -> None:
             row[col] = f"{cell.value}{fw_str}{badge_str}"
         table_rows.append(row)
 
-    st.dataframe(table_rows, use_container_width=True, hide_index=True)
+    # Render wrapped HTML table so long evidence cells never clip horizontally
+    headers_html = "".join(
+        f"<th style='text-align:left;padding:10px 12px;border-bottom:1px solid rgba(255,255,255,0.18);"
+        f"min-width:{'140px' if col_name == 'Paper' else '200px'};"
+        f"color:#e2e8f0;font-weight:600;white-space:normal;overflow-wrap:break-word;word-break:normal;'>{html.escape(col_name)}</th>"
+        for col_name in (["Paper"] + list(comp.columns))
+    )
+    rows_html_parts: list[str] = []
+    for row in table_rows:
+        cells_html = "".join(
+            f"<td style='padding:10px 12px;border-bottom:1px solid rgba(255,255,255,0.08);"
+            f"min-width:{'140px' if col_name == 'Paper' else '200px'};"
+            f"color:#cbd5e1;vertical-align:top;white-space:normal;overflow-wrap:break-word;word-break:normal;line-height:1.45;'>"
+            f"{html.escape(row.get(col_name, ''))}</td>"
+            for col_name in (["Paper"] + list(comp.columns))
+        )
+        rows_html_parts.append(f"<tr>{cells_html}</tr>")
+    st.markdown(
+        f"<div style='overflow-x:auto;border:1px solid rgba(255,255,255,0.12);border-radius:12px;"
+        f"background:rgba(15,23,42,0.45);margin-bottom:0.5rem;'>"
+        f"<table style='width:100%;border-collapse:collapse;font-size:0.88rem;'>"
+        f"<thead><tr>{headers_html}</tr></thead>"
+        f"<tbody>{''.join(rows_html_parts)}</tbody>"
+        f"</table></div>",
+        unsafe_allow_html=True,
+    )
     st.caption("⚠️ Automated checks verify page retrieval and number/label presence, but can miss errors in meaning.")
 
     heuristic_notes = [
