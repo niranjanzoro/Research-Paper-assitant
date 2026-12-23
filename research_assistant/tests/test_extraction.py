@@ -102,21 +102,22 @@ def test_table_extraction_links_row_and_column_headers(tmp_path: Path) -> None:
     pdf_path = tmp_path / "table_sample.pdf"
     doc = fitz.open()
     page = doc.new_page(width=612, height=792)
-    # Draw horizontal booktabs-style rules so find_tables detects the table
-    page.draw_line((60, 95), (420, 95))
-    page.draw_line((60, 120), (420, 120))
-    page.draw_line((60, 165), (420, 165))
+    # Draw a 3x3 table grid so PyMuPDF find_tables detects it reliably
+    for y in (95, 120, 145, 170):
+        page.draw_line((60, y), (420, y))
+    for x in (60, 200, 295, 420):
+        page.draw_line((x, 95), (x, 170))
     # Header row
     page.insert_text((70, 112), "Model")
-    page.insert_text((220, 112), "EN-DE")
-    page.insert_text((310, 112), "EN-FR")
+    page.insert_text((210, 112), "EN-DE")
+    page.insert_text((305, 112), "EN-FR")
     # Data rows
-    page.insert_text((70, 138), "Base Model")
-    page.insert_text((220, 138), "27.3")
-    page.insert_text((310, 138), "38.1")
-    page.insert_text((70, 156), "Large Model")
-    page.insert_text((220, 156), "28.4")
-    page.insert_text((310, 156), "41.8")
+    page.insert_text((70, 137), "Base Model")
+    page.insert_text((210, 137), "27.3")
+    page.insert_text((305, 137), "38.1")
+    page.insert_text((70, 162), "Large Model")
+    page.insert_text((210, 162), "28.4")
+    page.insert_text((305, 162), "41.8")
     doc.save(str(pdf_path))
     doc.close()
 
