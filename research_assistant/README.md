@@ -48,6 +48,7 @@ python -m pytest -q
 ```
 
 ## Known Limitations
+- **PDF Size & Page Limits:** Uploads are capped at **40 pages** and **25 MB** per PDF (`max_pdf_pages = 40`, `max_pdf_size_mb = 25` in `config.py`). Larger documents are rejected during validation.
 - **Scanned / Image-Only PDFs:** PDFs without an extractable text layer are rejected (no built-in OCR yet).
 - **Complex Tables & Multi-Column Layouts:** Borderless or dense multi-column tables may occasionally have imperfect cell alignment; flagged with extraction warnings.
 - **Automated Citation & Conflict Checks:** Automated checks verify that cited pages were retrieved and that numbers/labels appear on the cited page, **but can miss errors in meaning or context**. Heuristic conflict detection may flag non-contradictory appendix or ablation numbers as *"possible conflicts, may be incomplete"*.
