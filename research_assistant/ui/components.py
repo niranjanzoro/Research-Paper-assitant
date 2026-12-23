@@ -259,10 +259,14 @@ def render_supporting_passages(
         if citation_check.status != "verified":
             st.warning(
                 f"Citation check (**unverified**): {citation_check.unverified_citations} "
-                f"— cited claim/number/label was not supported in retrieved passages (pages {citation_check.retrieved_pages})."
+                f"— cited claim/number/label was not supported in retrieved passages (pages {citation_check.retrieved_pages}). "
+                "Automated checks can miss errors in meaning."
             )
         elif citation_check.cited_pages:
-            st.caption(f"Citation check (**automatically checked**): {citation_check.cited_pairs}")
+            st.caption(
+                f"Citation check (**automatically checked**): {citation_check.cited_pairs} "
+                "— automated checks can miss errors in meaning."
+            )
 
     if passages:
         with st.expander(f"Supporting Passages ({len(passages)})", expanded=True):
@@ -288,10 +292,23 @@ def render_comparison_table(comp: ComparisonResult) -> None:
                 badges.append("⚠️ Conflict")
             badges.append(cell.check_status)
             badge_str = f" [{' | '.join(badges)}]" if cell.value != "Not found" else ""
-            row[col] = f"{cell.value}{badge_str}"
+            fw_str = f" | Future work: {cell.future_work}" if cell.future_work else ""
+            row[col] = f"{cell.value}{fw_str}{badge_str}"
         table_rows.append(row)
 
     st.dataframe(table_rows, use_container_width=True, hide_index=True)
+    st.caption("⚠️ Automated checks verify page retrieval and number/label presence, but can miss errors in meaning.")
+
+    heuristic_notes = [
+        (fname, col, comp.cells[fname][col].conflict_note)
+        for fname in comp.filenames
+        for col in comp.columns
+        if comp.cells[fname][col].conflict_note and not comp.cells[fname][col].conflict
+    ]
+    if heuristic_notes:
+        with st.expander(f"Possible Conflicts — Heuristic Check ({len(heuristic_notes)}, may be incomplete)", expanded=False):
+            for fname, col, note in heuristic_notes:
+                st.warning(f"**{html.escape(fname)} ({html.escape(col)}):** {html.escape(note)}")
 
     st.markdown("#### Supporting Passages per Cell")
     for fname in comp.filenames:

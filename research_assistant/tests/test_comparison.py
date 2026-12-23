@@ -152,3 +152,99 @@ def test_results_section_retrieval_includes_both_41_8_and_41_0_with_conflict(tmp
     cell = res.cells["attention_2017.pdf"]["Results"]
     assert cell.conflict is True
     assert "41.8" in cell.value and "41.0" in cell.value
+
+
+def test_limitation_judge_rejects_advantage_while_preserving_future_work(tmp_path: Path) -> None:
+    cfg = AppConfig(
+        groq_api_key="gsk_test_1234567890",
+        section_pace_seconds=0.0,
+        data_dir=tmp_path,
+        uploads_dir=tmp_path / "u",
+        chroma_dir=tmp_path / "c",
+        cache_dir=tmp_path / "ca",
+    )
+    ret = HybridRetriever(tmp_path / "c", embed_fn=_fake_embed, collection_name="cmp_judge")
+    adv_txt = "Unlike prior methods, our approach does not require external supervision. Future work: joint pre-training."
+    p1 = _make_paper("p1", "method_a.pdf", "e" * 64, adv_txt, "Results: SOTA.")
+    p2 = _make_paper("p2", "other.pdf", "f" * 64, "No limitations.", "Results: 10.0")
+    ret.index_paper(p1)
+    ret.index_paper(p2)
+
+    class _Completions:
+        def create(self, **kwargs):
+            sys_msg = kwargs["messages"][0]["content"]
+            user_msg = kwargs["messages"][1]["content"]
+            if "strict scientific verification judge" in sys_msg:
+                return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="contradicted"))])
+            if "method_a.pdf" in user_msg:
+                payload = {
+                    "cells": {
+                        "Limitations": {
+                            "value": "Lacks supervision signals [method_a.pdf, p. 1]",
+                            "cited_pages": [1],
+                            "source_quote": adv_txt,
+                            "future_work": "Joint pre-training [method_a.pdf, p. 1]",
+                            "conflict": False,
+                        }
+                    }
+                }
+            else:
+                payload = {
+                    "cells": {
+                        "Limitations": {
+                            "value": "Not explicitly stated",
+                            "cited_pages": [],
+                            "source_quote": "",
+                            "future_work": "",
+                            "conflict": False,
+                        }
+                    }
+                }
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))])
+
+    llm = GroqClient(cfg, client_factory=lambda _: SimpleNamespace(chat=SimpleNamespace(completions=_Completions())))
+    res = run_comparison([p1, p2], ["Limitations"], ret, llm, cfg, use_cache=False)
+    lim_cell = res.cells["method_a.pdf"]["Limitations"]
+    assert lim_cell.limitation_judge == "contradicted"
+    assert lim_cell.value == "Not explicitly stated"
+    assert lim_cell.future_work == "Joint pre-training [method_a.pdf, p. 1]"
+
+
+def test_general_conflict_check_flags_multi_value_metric_as_possible_conflict(tmp_path: Path) -> None:
+    cfg = AppConfig(
+        groq_api_key="gsk_test_1234567890",
+        section_pace_seconds=0.0,
+        data_dir=tmp_path,
+        uploads_dir=tmp_path / "u",
+        chroma_dir=tmp_path / "c",
+        cache_dir=tmp_path / "ca",
+    )
+    ret = HybridRetriever(tmp_path / "c", embed_fn=_fake_embed, collection_name="cmp_det_conf")
+    p1 = PaperRecord("att", "paper_x.pdf", "g" * 64, "u/x.pdf", "Paper X", "Authors", 8)
+    p1.pages = {
+        1: PageRecord("att", 1, "1", "Our model establishes 41.8 BLEU.", "Our model establishes 41.8 BLEU."),
+        8: PageRecord("att", 8, "8", "In Section 6, our model achieves a BLEU score of 41.0.", "In Section 6, our model achieves a BLEU score of 41.0."),
+    }
+    p1.chunks = {
+        "att:p1:abs:0": ChunkRecord("att", "att:p1:abs:0", "paper_x.pdf", "Abstract", 1, 1, p1.pages[1].cleaned_text),
+        "att:p8:res:1": ChunkRecord("att", "att:p8:res:1", "paper_x.pdf", "Results", 8, 8, p1.pages[8].cleaned_text),
+    }
+    p2 = _make_paper("p2", "other.pdf", "h" * 64, "Problem", "Results: 10.0")
+    ret.index_paper(p1)
+    ret.index_paper(p2)
+
+    class _Completions:
+        def create(self, **kwargs):
+            user_msg = kwargs["messages"][1]["content"]
+            if "paper_x.pdf" in user_msg:
+                payload = {"cells": {"Results": {"value": "41.8 BLEU [paper_x.pdf, p. 1]", "cited_pages": [1], "source_quote": "41.8", "conflict": False}}}
+            else:
+                payload = {"cells": {"Results": {"value": "10.0 [other.pdf, p. 2]", "cited_pages": [2], "source_quote": "10.0", "conflict": False}}}
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))])
+
+    llm = GroqClient(cfg, client_factory=lambda _: SimpleNamespace(chat=SimpleNamespace(completions=_Completions())))
+    res = run_comparison([p1, p2], ["Results"], ret, llm, cfg, use_cache=False)
+    cell = res.cells["paper_x.pdf"]["Results"]
+    # Heuristic note is kept separate without forcing the model-reported conflict flag
+    assert cell.conflict is False
+    assert "possible conflicts, may be incomplete" in cell.conflict_note

@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import Iterator, Optional
 
 from config import AppConfig
+from ingestion.models import PaperRecord
 from llm import GroqClient, build_qa_prompts
 from retrieval import HybridRetriever, RetrievedPassage
 
@@ -56,11 +57,13 @@ def _extract_salient_labels(claim_text: str) -> list[str]:
 
 
 def _number_variants(num_str: str, suffix: str) -> list[str]:
-    """Return equivalent numeric string forms (e.g., 37k -> ['37', '37k', '37000'])."""
+    """Return equivalent numeric string forms (e.g., 37k -> 37000, 4.5M -> 4.5 million)."""
     variants = [num_str]
     suf = suffix.lower()
     if suf in ("k", "m", "b"):
         variants.append(f"{num_str}{suf}")
+        word_map = {"k": "thousand", "m": "million", "b": "billion"}
+        variants.append(f"{num_str} {word_map[suf]}")
         mult = {"k": 1_000, "m": 1_000_000, "b": 1_000_000_000}[suf]
         try:
             expanded = float(num_str) * mult
@@ -92,11 +95,23 @@ def _passage_supports_claim(passage_text: str, numbers: list[tuple[str, str]], l
 def verify_cited_pages(
     answer_text: str,
     passages: list[RetrievedPassage],
+    papers: Optional[list[PaperRecord]] = None,
 ) -> QACitationCheck:
-    """Verify every citation was retrieved AND supports the claim's numbers and labels."""
+    """Verify every citation was retrieved AND supports the claim's numbers and labels.
+
+    When `papers` is provided, numbers/labels are checked against the full cleaned text
+    of the cited physical page (in addition to retrieved chunks), while still requiring
+    the cited (filename, page) to have been retrieved.
+    """
     by_pair: dict[tuple[str, int], list[RetrievedPassage]] = {}
     for p in passages:
         by_pair.setdefault((p.filename.lower(), p.page), []).append(p)
+
+    full_page_text: dict[tuple[str, int], str] = {}
+    if papers:
+        for paper in papers:
+            for pno, pg in paper.pages.items():
+                full_page_text[(paper.filename.lower(), pno)] = pg.cleaned_text
 
     retrieved_pages = sorted({p.page for p in passages})
     cited_pairs: list[tuple[str, int]] = []
@@ -127,7 +142,8 @@ def verify_cited_pages(
             numbers = _NUMBER_RE.findall(clause)
             labels = _extract_salient_labels(clause)
 
-            matched_passages = by_pair.get((fname.lower(), pno), [])
+            key = (fname.lower(), pno)
+            matched_passages = by_pair.get(key, [])
             if not matched_passages:
                 cite_str = f"[{fname}, p. {pno}]"
                 if cite_str not in unverified:
@@ -135,8 +151,12 @@ def verify_cited_pages(
                 unsupported_claims.append({"claim": clause, "reason": "page_not_retrieved"})
                 continue
 
+            candidate_texts = [p.text for p in matched_passages]
+            if key in full_page_text:
+                candidate_texts.append(full_page_text[key])
+
             if numbers and not any(
-                _passage_supports_claim(p.text, numbers, labels) for p in matched_passages
+                _passage_supports_claim(txt, numbers, labels) for txt in candidate_texts
             ):
                 cite_str = f"[{fname}, p. {pno}]"
                 if cite_str not in unverified:

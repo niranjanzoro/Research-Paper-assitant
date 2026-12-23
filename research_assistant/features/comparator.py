@@ -14,7 +14,13 @@ from config import AppConfig
 from errors import AppError, ErrorClass
 from features.qa import verify_cited_pages
 from ingestion.models import ChunkRecord, PaperRecord
-from llm import PROMPT_VERSION, GroqClient, build_comparison_prompts, estimate_tokens
+from llm import (
+    PROMPT_VERSION,
+    GroqClient,
+    build_comparison_prompts,
+    build_limitation_judge_prompts,
+    estimate_tokens,
+)
 from retrieval import HybridRetriever, RetrievedPassage
 
 DEFAULT_COLUMNS: list[str] = ["Problem", "Method", "Data", "Results", "Limitations"]
@@ -32,6 +38,10 @@ class ComparisonCell:
     cited_pages: list[int]
     conflict: bool
     check_status: str  # "automatically checked" or "unverified"
+    source_quote: str = ""
+    future_work: str = ""
+    limitation_judge: str = ""  # "supported", "contradicted", "unclear", or ""
+    conflict_note: str = ""
     supporting_passages: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -135,6 +145,76 @@ def _chunk_to_passage(ch: ChunkRecord, score: float = 1.0) -> RetrievedPassage:
         text=ch.text,
         score=score,
     )
+
+
+def judge_limitation_support(
+    filename: str,
+    claim: str,
+    source_quote: str,
+    llm: GroqClient,
+    config: AppConfig,
+) -> str:
+    """Second-model judge checking whether source_quote states a limitation of the authors' own method."""
+    if not source_quote.strip():
+        return "unclear"
+    sys_p, usr_p = build_limitation_judge_prompts(filename, claim, source_quote)
+    raw = llm.complete(
+        system_prompt=sys_p,
+        user_prompt=usr_p,
+        model=config.fast_model,
+        temperature=0.0,
+        max_tokens=16,
+    ).strip().lower()
+    for verdict in ("supported", "contradicted", "unclear"):
+        if verdict in raw:
+            return verdict
+    return "unclear"
+
+
+_METRIC_WORD_RE = re.compile(
+    r"\b(bleu|accuracy|f1|em|rouge(?:-[12l])?|perplexity|auc|precision|recall|wer|cer)\b",
+    re.IGNORECASE,
+)
+_METRIC_NUM_RE = re.compile(r"\b(\d+(?:\.\d+)?)\b")
+
+
+def detect_results_conflicts_in_paper(paper: PaperRecord) -> list[dict[str, Any]]:
+    """General heuristic conflict check across a paper's pages & tables.
+
+    Scans sentences/rows for standard evaluation metrics paired with numeric values.
+    Because a general heuristic cannot know whether two numbers come from different splits
+    or baselines, any multi-value metric is flagged as 'possible conflicts, may be incomplete'.
+    """
+    metric_pages: dict[str, dict[str, set[int]]] = {}
+
+    for pno, pg in sorted(paper.pages.items()):
+        for line in pg.cleaned_text.splitlines():
+            m_metric = _METRIC_WORD_RE.search(line)
+            if not m_metric:
+                continue
+            metric = m_metric.group(1).lower()
+            nums = _METRIC_NUM_RE.findall(line)
+            for n in nums:
+                # Filter out obvious years or tiny section indices
+                if len(n) == 4 and n.startswith(("19", "20")):
+                    continue
+                if "." not in n and int(n) <= 10:
+                    continue
+                metric_pages.setdefault(metric, {}).setdefault(n, set()).add(pno)
+
+    conflicts: list[dict[str, Any]] = []
+    for metric, val_map in sorted(metric_pages.items()):
+        if len(val_map) >= 2:
+            summary_parts = [
+                f"{val} ([{paper.filename}, {', '.join(f'p. {p}' for p in sorted(pages))}])"
+                for val, pages in sorted(val_map.items())[:5]
+            ]
+            conflicts.append({
+                "metric": metric.upper(),
+                "values": {v: sorted(ps) for v, ps in val_map.items()},
+                "note": f"possible conflicts, may be incomplete — {metric.upper()} values: {', '.join(summary_parts)}",
+            })
+    return conflicts
 
 
 def retrieve_for_column(
@@ -256,16 +336,34 @@ def run_comparison(
             raw_cell = parsed.get(col) if isinstance(parsed.get(col), dict) else {}
             val = str(raw_cell.get("value") or "Not found").strip()
             conflict = bool(raw_cell.get("conflict", False))
+            source_quote = str(raw_cell.get("source_quote") or "").strip()
+            future_work = str(raw_cell.get("future_work") or "").strip()
+            limitation_judge = ""
+            conflict_note = ""
             cited_pages = [
                 int(p) for p in raw_cell.get("cited_pages", []) if isinstance(p, (int, float, str)) and str(p).isdigit()
             ]
             col_passages = passages_by_col[col]
 
+            # Second-model judge for Limitations claims (future_work is kept separate and never discarded)
+            if col.lower() == "limitations" and val != "Not found" and not val.lower().startswith("not explicitly stated"):
+                limitation_judge = judge_limitation_support(paper.filename, val, source_quote, llm, config)
+                if limitation_judge != "supported":
+                    val = "Not explicitly stated"
+
+            # General heuristic conflict check (kept separate for user review; does not set model conflict flag)
+            if col.lower() == "results":
+                det_conflicts = detect_results_conflicts_in_paper(paper)
+                if det_conflicts:
+                    conflict_note = "; ".join(dc["note"] for dc in det_conflicts[:2])
+                elif conflict:
+                    conflict_note = "Model flagged conflicting values in this paper."
+
             if val.lower().startswith("not found"):
                 val = "Not found"
                 check_status = "automatically checked"
             else:
-                chk = verify_cited_pages(val, col_passages)
+                chk = verify_cited_pages(val, col_passages, papers=[paper])
                 check_status = "automatically checked" if chk.all_claims_supported else "unverified"
                 if not cited_pages and chk.cited_pages:
                     cited_pages = chk.cited_pages
@@ -278,6 +376,10 @@ def run_comparison(
                 cited_pages=sorted(set(cited_pages)),
                 conflict=conflict,
                 check_status=check_status,
+                source_quote=source_quote,
+                future_work=future_work,
+                limitation_judge=limitation_judge,
+                conflict_note=conflict_note,
                 supporting_passages=[
                     {
                         "filename": h.filename,

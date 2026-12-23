@@ -6,6 +6,8 @@ from llm.prompts import (
     PROMPT_VERSION,
     build_combined_summary_prompts,
     build_comparison_prompts,
+    build_limitation_judge_prompts,
+    build_lit_review_prompts,
     build_qa_prompts,
     build_section_summary_prompts,
 )
@@ -16,6 +18,8 @@ __all__ = [
     "GroqClient",
     "build_combined_summary_prompts",
     "build_comparison_prompts",
+    "build_limitation_judge_prompts",
+    "build_lit_review_prompts",
     "build_qa_prompts",
     "build_section_summary_prompts",
     "classify_exception",

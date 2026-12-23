@@ -9,6 +9,7 @@ from errors import AppError
 from features import (
     DEFAULT_COLUMNS,
     run_comparison,
+    stream_lit_review,
     stream_rag_answer,
     stream_structured_summary,
     verify_cited_pages,
@@ -107,10 +108,11 @@ def main() -> None:
     )
     active_paper = papers[selected_id]
 
-    tab_summary, tab_qa, tab_compare, tab_text = st.tabs([
+    tab_summary, tab_qa, tab_compare, tab_lit, tab_text = st.tabs([
         "Structured Summary",
         "Ask the Paper (Q&A)",
         "Compare Papers (2–5)",
+        "Literature Review & Gaps",
         "Extracted Text",
     ])
 
@@ -168,7 +170,7 @@ def main() -> None:
                     paper_id=target_pid,
                 )
                 answer_text = st.write_stream(stream_it)
-                check = verify_cited_pages(answer_text, passages)
+                check = verify_cited_pages(answer_text, passages, papers=paper_list)
                 render_supporting_passages(passages, check)
                 st.session_state["qa_history"].append({"role": "user", "content": question.strip()})
                 st.session_state["qa_history"].append({"role": "assistant", "content": answer_text})
@@ -212,6 +214,60 @@ def main() -> None:
 
             if "comparison_result" in st.session_state:
                 render_comparison_table(st.session_state["comparison_result"])
+
+    with tab_lit:
+        if len(paper_list) < 2:
+            st.info("Upload at least 2 papers to generate a thematic literature review and scoped research gaps.")
+        else:
+            lit_ids = st.multiselect(
+                "Select 2 to 5 papers for Literature Review",
+                options=[p.paper_id for p in paper_list],
+                default=[p.paper_id for p in paper_list[:2]],
+                format_func=lambda pid: papers[pid].filename,
+                max_selections=config.max_papers_per_compare,
+                key="lit_select",
+            )
+            bypass_lit_cache = st.checkbox("Regenerate literature review (ignore cache)", value=False)
+            if st.button("Generate Literature Review & Gaps", type="primary") and len(lit_ids) >= 2:
+                prog_lit = st.progress(0.0, text="Starting literature review...")
+                try:
+                    sel_papers = [papers[pid] for pid in lit_ids]
+                    existing_cmp = st.session_state.get("comparison_result")
+                    if existing_cmp and existing_cmp.paper_ids != [p.paper_id for p in sel_papers]:
+                        existing_cmp = None
+                    s_it, cached_lit, rev_passages = stream_lit_review(
+                        papers=sel_papers,
+                        retriever=retriever,
+                        llm=llm,
+                        config=config,
+                        comparison=existing_cmp,
+                        use_cache=not bypass_lit_cache,
+                        progress_cb=lambda msg, pct: prog_lit.progress(pct, text=msg),
+                    )
+                    prog_lit.empty()
+                    if cached_lit is not None:
+                        st.info("Loaded literature review from cache.")
+                        rev_md = cached_lit.review_markdown
+                        st.markdown(rev_md)
+                    else:
+                        rev_md = st.write_stream(s_it)
+                        chk_lit = verify_cited_pages(rev_md, rev_passages, papers=sel_papers)
+                        if chk_lit.status != "verified":
+                            st.warning(
+                                f"Citation check (**unverified**): {chk_lit.unverified_citations} "
+                                "— automated checks can miss errors in meaning."
+                            )
+                        elif chk_lit.cited_pairs:
+                            st.caption(
+                                f"Citation check (**automatically checked**): {len(chk_lit.cited_pairs)} citations "
+                                "— automated checks can miss errors in meaning."
+                            )
+                    st.session_state["lit_review_md"] = rev_md
+                except AppError as err:
+                    prog_lit.empty()
+                    render_error(err)
+            elif "lit_review_md" in st.session_state:
+                st.markdown(st.session_state["lit_review_md"])
 
     with tab_text:
         render_extracted_paper_view(active_paper)

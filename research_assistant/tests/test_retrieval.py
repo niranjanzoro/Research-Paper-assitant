@@ -222,8 +222,8 @@ def test_two_paper_rag_qa_and_filename_page_citation_verification(tmp_path: Path
     assert ("alpha.pdf", 2) in fw_check.cited_pairs
 
     k_check = verify_cited_pages(
-        "Trained with ~37k BPE vocabulary [alpha.pdf, p. 2].",
-        [RetrievedPassage("c1", "p1", "alpha.pdf", "S", 2, "Shared source-target vocabulary of 37000 tokens.", 1.0)],
+        "Trained with ~37k BPE vocabulary and 4.5M pairs [alpha.pdf, p. 2].",
+        [RetrievedPassage("c1", "p1", "alpha.pdf", "S", 2, "Shared vocabulary of 37000 tokens and 4.5 million pairs.", 1.0)],
     )
     assert k_check.all_claims_supported is True
     assert k_check.status == "verified"
