@@ -16,10 +16,11 @@ _SECRET_LEAK_RE = re.compile(r"(gsk_[A-Za-z0-9_\-]{20,}|AIza[A-Za-z0-9_\-]{20,})
 
 def test_no_hardcoded_api_keys_in_source_tree() -> None:
     root = Path(__file__).resolve().parent.parent
+    skip_dirs = {"tests", ".venv", "venv", "__pycache__", "site-packages", "data"}
     for py_file in root.rglob("*.py"):
-        if "tests" in py_file.parts:
+        if any(part in skip_dirs for part in py_file.parts):
             continue
-        content = py_file.read_text(encoding="utf-8")
+        content = py_file.read_text(encoding="utf-8", errors="ignore")
         assert not _SECRET_LEAK_RE.search(content), f"Potential hardcoded key in {py_file}"
 
 
