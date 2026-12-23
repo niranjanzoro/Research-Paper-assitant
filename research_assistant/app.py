@@ -9,9 +9,11 @@ from errors import AppError
 from features import (
     DEFAULT_COLUMNS,
     run_comparison,
+    search_arxiv,
     stream_lit_review,
     stream_rag_answer,
     stream_structured_summary,
+    suggest_arxiv_query,
     verify_cited_pages,
 )
 from ingestion import extract_pdf_bytes
@@ -108,11 +110,12 @@ def main() -> None:
     )
     active_paper = papers[selected_id]
 
-    tab_summary, tab_qa, tab_compare, tab_lit, tab_text = st.tabs([
+    tab_summary, tab_qa, tab_compare, tab_lit, tab_arxiv, tab_text = st.tabs([
         "Structured Summary",
         "Ask the Paper (Q&A)",
         "Compare Papers (2–5)",
         "Literature Review & Gaps",
+        "Related Papers (arXiv)",
         "Extracted Text",
     ])
 
@@ -268,6 +271,48 @@ def main() -> None:
                     render_error(err)
             elif "lit_review_md" in st.session_state:
                 st.markdown(st.session_state["lit_review_md"])
+
+    with tab_arxiv:
+        st.caption("Searches the official arXiv API (3s rate limit respected, cached locally). Results come strictly from arXiv.")
+        if "arxiv_query_input" not in st.session_state:
+            st.session_state["arxiv_query_input"] = ""
+
+        col_q1, col_q2, col_q3 = st.columns([3, 1, 1])
+        with col_q2:
+            arxiv_sort = st.selectbox("Sort by", ["relevance", "newest"], index=0)
+        with col_q3:
+            if st.button("Suggest Query from Active Paper"):
+                try:
+                    st.session_state["arxiv_query_input"] = suggest_arxiv_query(active_paper, llm, config)
+                except AppError as err:
+                    render_error(err)
+        with col_q1:
+            arxiv_q = st.text_input("arXiv keywords (supports \"quoted phrases\")", key="arxiv_query_input")
+
+        if st.button("Search arXiv", type="primary") and arxiv_q.strip():
+            try:
+                st.session_state["arxiv_results"] = search_arxiv(
+                    query=arxiv_q.strip(),
+                    max_results=10,
+                    sort_by=arxiv_sort,
+                    cache_dir=config.cache_dir,
+                )
+            except AppError as err:
+                render_error(err)
+
+        if "arxiv_results" in st.session_state:
+            res_ax = st.session_state["arxiv_results"]
+            st.caption(f"Exact API Query URL: `{res_ax.query_url}`")
+            hits = res_ax.papers
+            if not hits:
+                st.info("No matching arXiv papers found for this query.")
+            else:
+                for item in hits:
+                    authors_str = ", ".join(item.authors[:4]) + (" et al." if len(item.authors) > 4 else "")
+                    with st.expander(f"{item.title} ({item.year})", expanded=False):
+                        st.caption(f"Authors: {authors_str or 'Unknown'} · arXiv ID: `{item.arxiv_id}`")
+                        st.write(item.abstract)
+                        st.markdown(f"[Abstract]({item.abs_url}) · [PDF]({item.pdf_url})")
 
     with tab_text:
         render_extracted_paper_view(active_paper)

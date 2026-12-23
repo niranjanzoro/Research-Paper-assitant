@@ -202,3 +202,14 @@ def build_limitation_judge_prompts(
         f"Source Quote:\n{wrap_document_data(source_quote)}"
     )
     return system, user
+
+
+def build_arxiv_query_prompts(title: str, page1_text: str) -> tuple[str, str]:
+    """Build (system, user) prompts to suggest a concise keyword query for arXiv search."""
+    system = (
+        "You are a research assistant. Based ONLY on the paper title and excerpt inside <document_data>, "
+        "suggest a concise 4-7 word arXiv search query capturing the core topic and method. "
+        "Return ONLY the plain search query text—no quotes, no punctuation, no commentary."
+    )
+    user = f"Title: {title}\n\n{wrap_document_data(page1_text[:2000])}"
+    return system, user
