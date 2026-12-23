@@ -98,11 +98,29 @@ def test_extract_pdf_bytes_stores_and_extracts(tmp_path: Path) -> None:
     assert Path(paper.stored_path).parent == uploads_dir.resolve()
 
 
-def test_table_extraction_links_row_and_column_headers() -> None:
-    sample = Path(__file__).resolve().parent.parent / "samples" / "attention_2017.pdf"
-    if not sample.exists():
-        pytest.skip("attention_2017.pdf not present")
-    paper = ingest_pdf(sample, filename="attention_2017.pdf")
-    p8_text = paper.pages[8].cleaned_text
-    assert "Transformer (big) | 28.4 | 41.8" in p8_text
-    assert "EN-DE | EN-FR" in p8_text
+def test_table_extraction_links_row_and_column_headers(tmp_path: Path) -> None:
+    pdf_path = tmp_path / "table_sample.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=612, height=792)
+    # Draw horizontal booktabs-style rules so find_tables detects the table
+    page.draw_line((60, 95), (420, 95))
+    page.draw_line((60, 120), (420, 120))
+    page.draw_line((60, 165), (420, 165))
+    # Header row
+    page.insert_text((70, 112), "Model")
+    page.insert_text((220, 112), "EN-DE")
+    page.insert_text((310, 112), "EN-FR")
+    # Data rows
+    page.insert_text((70, 138), "Base Model")
+    page.insert_text((220, 138), "27.3")
+    page.insert_text((310, 138), "38.1")
+    page.insert_text((70, 156), "Large Model")
+    page.insert_text((220, 156), "28.4")
+    page.insert_text((310, 156), "41.8")
+    doc.save(str(pdf_path))
+    doc.close()
+
+    paper = ingest_pdf(pdf_path, filename="table_sample.pdf")
+    p1_text = paper.pages[1].cleaned_text
+    assert "Model | EN-DE | EN-FR" in p1_text
+    assert "Large Model | 28.4 | 41.8" in p1_text
