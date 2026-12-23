@@ -253,6 +253,76 @@ def search_arxiv(
     return result
 
 
+def fetch_arxiv_metadata_by_id(
+    arxiv_id: str,
+    cache_dir: Optional[Path] = None,
+    use_cache: bool = True,
+    min_interval_seconds: float = ARXIV_MIN_INTERVAL_SECONDS,
+    timeout: float = 15.0,
+    http_get: Callable[..., Any] = requests.get,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> Optional[ArxivPaper]:
+    """Fetch metadata for a single arXiv ID via export.arxiv.org/api/query?id_list=..."""
+    global _LAST_REQUEST_TS
+
+    clean_id = re.sub(r"v\d+$", "", arxiv_id.strip(), flags=re.IGNORECASE)
+    if not clean_id:
+        return None
+
+    if use_cache and cache_dir is not None:
+        cached = _load_cached(cache_dir, f"id_list:{clean_id}", 1, "id_list")
+        if cached is not None and cached.papers:
+            return cached.papers[0]
+
+    now = time.monotonic()
+    elapsed = now - _LAST_REQUEST_TS
+    if _LAST_REQUEST_TS > 0 and elapsed < min_interval_seconds:
+        sleep_fn(min_interval_seconds - elapsed)
+
+    params = {"id_list": clean_id}
+    headers = {"User-Agent": "ResearchPaperAssistant/1.0 (https://arxiv.org/help/api)"}
+
+    try:
+        _LAST_REQUEST_TS = time.monotonic()
+        resp = http_get(ARXIV_API_URL, params=params, headers=headers, timeout=timeout)
+    except requests.Timeout as exc:
+        raise AppError(
+            ErrorClass.PROVIDER_ERROR,
+            "arxiv_timeout",
+            f"arXiv metadata lookup timed out for {clean_id}.",
+            retryable=True,
+        ) from exc
+    except requests.RequestException as exc:
+        raise AppError(
+            ErrorClass.PROVIDER_ERROR,
+            "arxiv_network_error",
+            f"arXiv metadata lookup failed for {clean_id}: {exc}",
+            retryable=True,
+        ) from exc
+
+    if getattr(resp, "status_code", 200) != 200:
+        raise AppError(
+            ErrorClass.PROVIDER_ERROR,
+            f"arxiv_http_{resp.status_code}",
+            f"arXiv metadata lookup for {clean_id} returned HTTP {resp.status_code}.",
+            retryable=(resp.status_code in (429, 500, 502, 503, 504)),
+        )
+
+    papers = parse_arxiv_atom_xml(resp.text)
+    if not papers:
+        return None
+
+    if use_cache and cache_dir is not None:
+        _save_cached(
+            cache_dir,
+            f"id_list:{clean_id}",
+            1,
+            "id_list",
+            ArxivSearchResult(query_url=getattr(resp, "url", "") or ARXIV_API_URL, papers=papers[:1]),
+        )
+    return papers[0]
+
+
 def suggest_arxiv_query(paper: PaperRecord, llm: GroqClient, config: AppConfig) -> str:
     """Use fast_model to suggest an editable keyword search query from an uploaded paper."""
     page1 = paper.pages[1].cleaned_text if 1 in paper.pages else ""

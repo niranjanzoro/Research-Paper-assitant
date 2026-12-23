@@ -8,6 +8,9 @@ from config import load_config
 from errors import AppError
 from features import (
     DEFAULT_COLUMNS,
+    export_bibtex_with_warnings,
+    export_comparison_csv,
+    export_markdown,
     run_comparison,
     search_arxiv,
     stream_lit_review,
@@ -110,12 +113,13 @@ def main() -> None:
     )
     active_paper = papers[selected_id]
 
-    tab_summary, tab_qa, tab_compare, tab_lit, tab_arxiv, tab_text = st.tabs([
+    tab_summary, tab_qa, tab_compare, tab_lit, tab_arxiv, tab_export, tab_text = st.tabs([
         "Structured Summary",
         "Ask the Paper (Q&A)",
         "Compare Papers (2–5)",
         "Literature Review & Gaps",
         "Related Papers (arXiv)",
+        "Export",
         "Extracted Text",
     ])
 
@@ -313,6 +317,45 @@ def main() -> None:
                         st.caption(f"Authors: {authors_str or 'Unknown'} · arXiv ID: `{item.arxiv_id}`")
                         st.write(item.abstract)
                         st.markdown(f"[Abstract]({item.abs_url}) · [PDF]({item.pdf_url})")
+
+    with tab_export:
+        st.caption("Export your summaries, Q&A, evidence table, and literature review. Missing BibTeX fields are flagged, never guessed.")
+        arxiv_lookup = {}
+        if "arxiv_results" in st.session_state:
+            for item in st.session_state["arxiv_results"].papers:
+                arxiv_lookup[item.arxiv_id] = item
+
+        md_out = export_markdown(
+            papers=paper_list,
+            summaries=st.session_state.get("summaries"),
+            qa_history=st.session_state.get("qa_history"),
+            comparison=st.session_state.get("comparison_result"),
+            lit_review_md=st.session_state.get("lit_review_md"),
+        )
+        bib_res = export_bibtex_with_warnings(
+            paper_list,
+            arxiv_lookup=arxiv_lookup,
+            fetch_missing_arxiv=True,
+            cache_dir=config.cache_dir,
+        )
+        bib_out = bib_res.bibtex
+        for bw in bib_res.warnings:
+            st.warning(bw)
+
+        c_dl1, c_dl2, c_dl3 = st.columns(3)
+        with c_dl1:
+            st.download_button("Download Markdown (.md)", md_out, file_name="research_export.md", mime="text/markdown")
+        with c_dl2:
+            st.download_button("Download BibTeX (.bib)", bib_out, file_name="references.bib", mime="application/x-bibtex")
+        with c_dl3:
+            if "comparison_result" in st.session_state:
+                csv_bytes = export_comparison_csv(st.session_state["comparison_result"])
+                st.download_button("Download Evidence Table (.csv)", csv_bytes, file_name="evidence_table.csv", mime="text/csv")
+
+        with st.expander("Preview BibTeX", expanded=False):
+            st.code(bib_out, language="bibtex")
+        with st.expander("Preview Markdown", expanded=False):
+            st.markdown(md_out)
 
     with tab_text:
         render_extracted_paper_view(active_paper)

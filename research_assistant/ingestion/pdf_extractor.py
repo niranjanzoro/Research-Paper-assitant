@@ -67,6 +67,24 @@ def _extract_page_tables(page: fitz.Page) -> list[tuple[tuple[float, float, floa
     return results
 
 
+def _infer_title_from_page1(lines_info: list[dict[str, Any]]) -> str:
+    """Infer paper title from the largest-font block at the top of page 1 when PDF metadata is empty."""
+    candidates = [
+        ln for ln in lines_info
+        if ln.get("text") and not ln["text"].lower().startswith(("arxiv:", "preprint", "published", "provided proper"))
+    ]
+    if not candidates:
+        return ""
+    max_size = max(float(ln.get("font_size", 10.0)) for ln in candidates[:12])
+    title_lines = [
+        ln["text"].strip()
+        for ln in candidates[:12]
+        if float(ln.get("font_size", 10.0)) >= max_size - 0.5
+    ]
+    joined = " ".join(title_lines).strip()
+    return joined if 4 <= len(joined) <= 220 else ""
+
+
 def _detect_garbled_math(text: str) -> bool:
     if not text.strip():
         return False
@@ -184,6 +202,9 @@ def ingest_pdf(
             )
     finally:
         doc.close()
+
+    if not title_meta and raw_pages:
+        title_meta = _infer_title_from_page1(raw_pages[0]["lines"])
 
     non_empty_pages = [p for p in raw_pages if len(p["original_text"].strip()) >= 20]
     if not non_empty_pages:
